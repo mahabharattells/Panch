@@ -1,0 +1,143 @@
+name: Build Kalaram Mandir Blender 3D APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      blender_version:
+        description: 'Blender LTS version to download'
+        required: false
+        default: '4.2.3'
+        type: string
+
+jobs:
+  blender-and-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-unzip & organize project files
+        id: locate
+        run: |
+          ZIP_FILE=$(find . -maxdepth 2 -name '*.zip' | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Extracting $ZIP_FILE..."
+            rm -rf _work_proj && mkdir -p _work_proj
+            unzip -o -q "$ZIP_FILE" -d _work_proj
+            SEARCH_BASE="_work_proj"
+          else
+            SEARCH_BASE="."
+          fi
+
+          SCRIPT_PATH=$(find "$SEARCH_BASE" -name '01_build_kalaram_temple.py' -print -quit)
+          if [ -z "$SCRIPT_PATH" ]; then
+            echo "ERROR: 01_build_kalaram_temple.py not found!"
+            exit 1
+          fi
+
+          PARENT_DIR=$(dirname "$SCRIPT_PATH")
+          if [ "$(basename "$PARENT_DIR")" = "blender" ]; then
+            ROOT_DIR=$(dirname "$PARENT_DIR")
+          else
+            ROOT_DIR="$PARENT_DIR"
+          fi
+
+          cd "$ROOT_DIR"
+          mkdir -p blender app/src/main/assets/models app/src/main/assets/js app/src/main/java/com/panchavati/kalaram3d
+          for f in 00_generate_textures.py 01_build_kalaram_temple.py 02_build_mpfb_humans.py mpfb_loadpack.py; do
+            [ -f "$f" ] && mv -f "$f" "blender/$f"
+          done
+          [ -f "MainActivity.java" ] && mv -f "MainActivity.java" "app/src/main/java/com/panchavati/kalaram3d/MainActivity.java"
+          [ -f "AndroidManifest.xml" ] && mv -f "AndroidManifest.xml" "app/src/main/AndroidManifest.xml"
+          [ -f "index.html" ] && mv -f "index.html" "app/src/main/assets/index.html"
+
+          echo "root_dir=$ROOT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux graphics, fonts & Python libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq unzip libx11-6 libxi6 libxrender1 libxxf86vm1 libxfixes3 libgl1 libglu1-mesa libxkbcommon0 libsm6 libice6 xz-utils curl python3-pil python3-numpy fonts-noto-core fonts-lohit-deva
+
+      - name: Download & Extract Headless Blender 4.2 LTS
+        env:
+          BLENDER_VER: ${{ github.event.inputs.blender_version || '4.2.3' }}
+        run: |
+          MAJOR_MINOR=$(echo "$BLENDER_VER" | cut -d. -f1,2)
+          URL="https://download.blender.org/release/Blender${MAJOR_MINOR}/blender-${BLENDER_VER}-linux-x64.tar.xz"
+          mkdir -p /tmp/blender
+          curl -fSL "$URL" -o /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp/blender --strip-components=1
+          echo "BLENDER_BIN=/tmp/blender/blender" >> "$GITHUB_ENV"
+          /tmp/blender/blender --version
+
+      - name: Install Real MPFB2 (MakeHuman) + CC0 Human Asset Packs
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          "$BLENDER_BIN" --online-mode --command extension sync
+          "$BLENDER_BIN" --online-mode --command extension install --enable mpfb
+          mkdir -p /tmp/mpfb_pack
+          curl -fSL --retry 3 -o /tmp/mpfb_pack/makehuman_system_assets_cc0.zip http://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip
+          curl -fSL --retry 3 -o /tmp/mpfb_pack/faceunits01.zip https://files.makehumancommunity.org/functional/faceunits01.zip
+          "$BLENDER_BIN" -b -P blender/mpfb_loadpack.py -- /tmp/mpfb_pack/makehuman_system_assets_cc0.zip
+          "$BLENDER_BIN" -b -P blender/mpfb_loadpack.py -- /tmp/mpfb_pack/faceunits01.zip
+
+      - name: Generate High-Res PBR Textures
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          mkdir -p build_tex
+          python3 blender/00_generate_textures.py build_tex
+
+      - name: Build Shree Kalaram Mandir & Garbhagriha Murtis in Blender
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          "$BLENDER_BIN" -b --factory-startup -P blender/01_build_kalaram_temple.py -- build_tex app/src/main/assets/models/kalaram_temple.glb
+
+      - name: Build Real MPFB2 Rigged Humans & Baked IK Walk Cycles in Blender
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          "$BLENDER_BIN" -b -P blender/02_build_mpfb_humans.py -- app/src/main/assets/models
+
+      - name: Bundle Offline Three.js 0.147 + GLTFLoader
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          curl -fSL https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js -o app/src/main/assets/js/three.min.js
+          curl -fSL https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js -o app/src/main/assets/js/GLTFLoader.js
+          ls -lh app/src/main/assets/models/ app/src/main/assets/js/
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configure Pre-Installed Android SDK (API 34)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMAN=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMAN" --licenses >/dev/null 2>&1 || true
+          "$SDKMAN" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Compile Installable Android APK
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          gradle assembleDebug --no-daemon --refresh-dependencies --stacktrace || gradle assembleDebug --no-daemon --stacktrace
+          ls -lh app/build/outputs/apk/debug/
+
+      - name: Upload Installable APK & Blender GLB Models
+        uses: actions/upload-artifact@v4
+        with:
+          name: KalaramMandir-MPFB2-Blender3D-APK
+          path: |
+            **/app/build/outputs/apk/debug/app-debug.apk
+            **/app/src/main/assets/models/*.glb

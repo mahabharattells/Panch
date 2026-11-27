@@ -67,34 +67,6 @@ jobs:
               s = s.replace("export_draco_mesh_compression_enable=True", "export_draco_mesh_compression_enable=False")
               open(fn, "w", encoding="utf-8").write(s)
 
-          html = r'''<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Shree Kalaram Mandir — MPFB2 Blender 3D APK</title>
-  <style>
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #07090e; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
-    #three-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-    .hud-top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; z-index: 10; }
-    .card { background: rgba(11, 15, 25, 0.82); border: 1px solid rgba(148,163,184,0.22); border-radius: 12px; padding: 8px 12px; pointer-events: auto; backdrop-filter: blur(8px); }
-    .title { font-size: 13px; font-weight: 700; color: #fbbf24; }
-    .sub { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
-    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
-    button { background: rgba(30, 41, 59, 0.9); color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 600; cursor: pointer; }
-    button.primary { background: #d97706; border-color: #f59e0b; }
-    .tp-panel { position: fixed; top: 64px; right: 10px; display: flex; flex-direction: column; gap: 5px; z-index: 10; }
-    #joystick-base { position: fixed; bottom: 18px; left: 18px; width: 112px; height: 112px; border-radius: 999px; background: rgba(15,23,42,0.58); border: 2px solid rgba(249,115,22,0.55); touch-action: none; z-index: 10; }
-    #joystick-knob { position: absolute; left: 32px; top: 32px; width: 44px; height: 44px; border-radius: 999px; background: radial-gradient(circle at 35% 35%, #fb923c, #c2410c); border: 2px solid rgba(255,255,255,0.75); pointer-events: none; }
-    .actions { position: fixed; bottom: 20px; right: 18px; display: flex; gap: 10px; z-index: 10; }
-    .act-btn { width: 58px; height: 58px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 2px solid rgba(255,255,255,0.45); }
-    #loading { position: fixed; inset: 0; background: #07090e; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 50; gap: 10px; padding: 20px; text-align: center; }
-  </style>
-  <script src="js/three.min.js"></script>
-  <script src="js/GLTFLoader.js"></script>
-</head>
-<body>
   <div id="loading">
     <div style="font-size:18px;font-weight:700;color:#fbbf24;">Shree Kalaram Mandir — MPFB2 Blender 3D</div>
     <div id="load-msg" style="font-size:12px;color:#94a3b8;">Initializing 3D engine...</div>

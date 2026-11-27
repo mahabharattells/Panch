@@ -1,0 +1,485 @@
+name: Build Kalaram Mandir Blender 3D APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      blender_version:
+        description: 'Blender LTS version to download'
+        required: false
+        default: '4.2.3'
+        type: string
+
+jobs:
+  blender-and-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-unzip & organize project files
+        id: locate
+        run: |
+          echo "=== Repository root ==="
+          ls -la
+
+          ZIP_FILE=$(find . -maxdepth 2 -name '*kalaram*.zip' -o -name '*.zip' | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Found zip archive: $ZIP_FILE — extracting automatically..."
+            rm -rf _work_proj
+            mkdir -p _work_proj
+            unzip -o -q "$ZIP_FILE" -d _work_proj
+            SEARCH_BASE="_work_proj"
+          else
+            SEARCH_BASE="."
+          fi
+
+          SCRIPT_PATH=$(find "$SEARCH_BASE" -name '01_build_kalaram_temple.py' -print -quit)
+          if [ -z "$SCRIPT_PATH" ]; then
+            echo "ERROR: 01_build_kalaram_temple.py not found in repository or zip!"
+            exit 1
+          fi
+
+          PARENT_DIR=$(dirname "$SCRIPT_PATH")
+          if [ "$(basename "$PARENT_DIR")" = "blender" ]; then
+            ROOT_DIR=$(dirname "$PARENT_DIR")
+          else
+            ROOT_DIR="$PARENT_DIR"
+          fi
+
+          cd "$ROOT_DIR"
+          mkdir -p blender app/src/main/assets/models app/src/main/assets/js app/src/main/java/com/panchavati/kalaram3d
+
+          for f in 00_generate_textures.py 01_build_kalaram_temple.py 02_build_mpfb_humans.py mpfb_loadpack.py; do
+            [ -f "$f" ] && mv -f "$f" "blender/$f"
+          done
+          [ -f "MainActivity.java" ] && mv -f "MainActivity.java" "app/src/main/java/com/panchavati/kalaram3d/MainActivity.java"
+          [ -f "AndroidManifest.xml" ] && mv -f "AndroidManifest.xml" "app/src/main/AndroidManifest.xml"
+          [ -f "index.html" ] && mv -f "index.html" "app/src/main/assets/index.html"
+
+          # Disable Draco WASM compression in Blender scripts & upgrade index.html to fetch()->arrayBuffer()->loader.parse()
+          python3 - << 'PY'
+          for fn in ("blender/01_build_kalaram_temple.py", "blender/02_build_mpfb_humans.py"):
+              s = open(fn, encoding="utf-8").read()
+              s = s.replace("export_draco_mesh_compression_enable=True", "export_draco_mesh_compression_enable=False")
+              open(fn, "w", encoding="utf-8").write(s)
+
+          html = r'''<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Shree Kalaram Mandir — MPFB2 Blender 3D APK</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #07090e; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    #three-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    .hud-top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; z-index: 10; }
+    .card { background: rgba(11, 15, 25, 0.82); border: 1px solid rgba(148,163,184,0.22); border-radius: 12px; padding: 8px 12px; pointer-events: auto; backdrop-filter: blur(8px); }
+    .title { font-size: 13px; font-weight: 700; color: #fbbf24; }
+    .sub { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
+    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    button { background: rgba(30, 41, 59, 0.9); color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); border-radius: 8px; padding: 6px 10px; font-size: 11px; font-weight: 600; cursor: pointer; }
+    button.primary { background: #d97706; border-color: #f59e0b; }
+    .tp-panel { position: fixed; top: 64px; right: 10px; display: flex; flex-direction: column; gap: 5px; z-index: 10; }
+    #joystick-base { position: fixed; bottom: 18px; left: 18px; width: 112px; height: 112px; border-radius: 999px; background: rgba(15,23,42,0.58); border: 2px solid rgba(249,115,22,0.55); touch-action: none; z-index: 10; }
+    #joystick-knob { position: absolute; left: 32px; top: 32px; width: 44px; height: 44px; border-radius: 999px; background: radial-gradient(circle at 35% 35%, #fb923c, #c2410c); border: 2px solid rgba(255,255,255,0.75); pointer-events: none; }
+    .actions { position: fixed; bottom: 20px; right: 18px; display: flex; gap: 10px; z-index: 10; }
+    .act-btn { width: 58px; height: 58px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 2px solid rgba(255,255,255,0.45); }
+    #loading { position: fixed; inset: 0; background: #07090e; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 50; gap: 10px; padding: 20px; text-align: center; }
+  </style>
+  <script src="js/three.min.js"></script>
+  <script src="js/GLTFLoader.js"></script>
+</head>
+<body>
+  <div id="loading">
+    <div style="font-size:18px;font-weight:700;color:#fbbf24;">Shree Kalaram Mandir — MPFB2 Blender 3D</div>
+    <div id="load-msg" style="font-size:12px;color:#94a3b8;">Initializing 3D engine...</div>
+  </div>
+
+  <canvas id="three-canvas"></canvas>
+
+  <div class="hud-top">
+    <div class="card">
+      <div class="title" id="zone-title">Shree Kalaram Mandir (MPFB2 + Blender)</div>
+      <div class="sub"><span id="stat-fps" style="color:#34d399;font-weight:700;">60</span> FPS • <span id="stat-calls">0</span> draw calls • Open Sabhamandapa</div>
+    </div>
+    <div class="btn-row">
+      <button id="btn-cam" class="primary">Cam: 3rd</button>
+      <button id="btn-light">Golden Hour</button>
+      <button id="btn-perf">Perf: Auto</button>
+    </div>
+  </div>
+
+  <div class="tp-panel card">
+    <button data-tp="gate">1. Main Gate</button>
+    <button data-tp="sabha">2. Open Sabha</button>
+    <button data-tp="porch">3. 14 Steps</button>
+    <button data-tp="lotus">4. Lotus Hall</button>
+    <button data-tp="murtis">5. Murtis</button>
+    <button data-tp="aerial">6. Drone</button>
+  </div>
+
+  <div id="joystick-base"><div id="joystick-knob"></div></div>
+  <div class="actions">
+    <button id="btn-run" class="act-btn" style="background:#0f172a;color:#fbbf24;">RUN</button>
+    <button id="btn-jump" class="act-btn" style="background:#ea580c;color:#fff;">JUMP</button>
+  </div>
+
+  <script>
+    (async function () {
+      const msgEl = document.getElementById('load-msg');
+      const canvas = document.getElementById('three-canvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      let perfMode = 0, currentDpr = Math.min(window.devicePixelRatio || 1, 1.25);
+      renderer.setPixelRatio(currentDpr);
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.autoUpdate = false;
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x95adc7);
+      scene.fog = new THREE.FogExp2(0x95adc7, 0.0045);
+      const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.15, 240);
+
+      const hemi = new THREE.HemisphereLight(0xffe9c2, 0x3a373a, 1.05);
+      scene.add(hemi);
+      const sun = new THREE.DirectionalLight(0xffd7a0, 2.05);
+      sun.position.set(32, 28, 22);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(1024, 1024);
+      sun.shadow.camera.left = -40; sun.shadow.camera.right = 40;
+      sun.shadow.camera.top = 36; sun.shadow.camera.bottom = -28;
+      scene.add(sun);
+      const sanctumLight = new THREE.PointLight(0xffb347, 5.8, 16, 1.25);
+      sanctumLight.position.set(-5.6, 3.5, 0); scene.add(sanctumLight);
+      const lotusLight = new THREE.PointLight(0xffbe66, 3.0, 14, 1.4);
+      lotusLight.position.set(1.4, 7.8, 0); scene.add(lotusLight);
+
+      function getFloorY(x, z) {
+        if (Math.abs(z) < 4.5 && x >= -9.5 && x <= 3.7) return 1.05;
+        if (Math.abs(z) < 2.2 && x > 3.7 && x < 5.1) return 1.05 + 0.60 * ((x - 3.7) / 1.4);
+        if (Math.abs(z) < 3.2 && x >= 5.1 && x <= 9.5) return 1.65;
+        if (Math.abs(z) < 2.3 && x > 9.5 && x <= 12.5) return 1.65 * (1 - (x - 9.5) / 3.0);
+        if (Math.abs(z) < 3.8 && x >= 14.4 && x <= 26.6) return 0.45;
+        return 0.0;
+      }
+
+      const loader = new THREE.GLTFLoader();
+      async function parseGLB(url, label) {
+        msgEl.textContent = 'Loading ' + label + '...';
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error(label + ' HTTP ' + resp.status);
+        const buf = await resp.arrayBuffer();
+        return new Promise((res, rej) => {
+          loader.parse(buf, '', res, (e) => rej(new Error(label + ' parse: ' + (e && e.message ? e.message : String(e)))));
+        });
+      }
+
+      const mixers = [];
+      const heroObj = new THREE.Group();
+      let heroAction = null;
+      scene.add(heroObj);
+      const npcs = [];
+
+      try {
+        const templeGltf = await parseGLB('models/kalaram_temple.glb', 'Shree Kalaram Mandir (1/5)');
+        templeGltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        scene.add(templeGltf.scene);
+        renderer.shadowMap.needsUpdate = true;
+
+        const heroGltf = await parseGLB('models/hero_character.glb', 'MPFB2 Playable Hero (2/5)');
+        heroObj.add(heroGltf.scene);
+        if (heroGltf.animations && heroGltf.animations.length) {
+          const m = new THREE.AnimationMixer(heroGltf.scene);
+          heroAction = m.clipAction(heroGltf.animations[0]);
+          heroAction.play();
+          heroAction.paused = true;
+          mixers.push(m);
+        }
+
+        const npcList = [
+          { file: 'models/npc_priest.glb', label: 'Temple Priest (3/5)', staticPos: [-3.4, -1.65], yaw: Math.PI * 0.35 },
+          { file: 'models/npc_elder.glb', label: 'Elder Devotee (4/5)', path: [[27.5, -1.4], [20.5, -1.4], [13.5, -1.4], [13.5, 1.4], [20.5, 1.4], [27.5, 1.4]], speed: 0.85 },
+          { file: 'models/npc_woman.glb', label: 'Woman Devotee (5/5)', path: [[26.5, -10.8], [10.0, -10.8], [-15.5, -10.8], [-15.5, 10.8], [10.0, 10.8], [26.5, 10.8]], speed: 0.88 }
+        ];
+        for (const cfg of npcList) {
+          try {
+            const gltf = await parseGLB(cfg.file, cfg.label);
+            const root = gltf.scene;
+            const sx = cfg.staticPos ? cfg.staticPos[0] : cfg.path[0][0];
+            const sz = cfg.staticPos ? cfg.staticPos[1] : cfg.path[0][1];
+            root.position.set(sx, getFloorY(sx, sz), sz);
+            if (cfg.yaw !== undefined) root.rotation.y = cfg.yaw;
+            scene.add(root);
+            if (gltf.animations && gltf.animations.length) {
+              const m = new THREE.AnimationMixer(root);
+              m.clipAction(gltf.animations[0]).play();
+              mixers.push(m);
+            }
+            npcs.push({ root, path: cfg.path || null, wp: 1, speed: cfg.speed || 0.85 });
+          } catch (npcErr) {
+            console.warn('NPC skipped:', npcErr);
+          }
+        }
+        document.getElementById('loading').style.display = 'none';
+      } catch (err) {
+        msgEl.textContent = 'Load failed: ' + (err && err.message ? err.message : String(err));
+      }
+
+      const player = { pos: new THREE.Vector3(29.0, 0, 0), velY: 0, yaw: Math.PI / 2, pitch: 0.1, onGround: true, camMode: 0 };
+      const keys = { shift: false, jump: false };
+      const joy = { x: 0, y: 0, active: false, id: null };
+
+      const joyBase = document.getElementById('joystick-base'), joyKnob = document.getElementById('joystick-knob');
+      function updJoy(cx, cy) {
+        const r = joyBase.getBoundingClientRect();
+        let dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy); if (d > 34) { dx = (dx / d) * 34; dy = (dy / d) * 34; }
+        joy.x = dx / 34; joy.y = dy / 34; joyKnob.style.left = `${32 + dx}px`; joyKnob.style.top = `${32 + dy}px`;
+      }
+      joyBase.addEventListener('pointerdown', (e) => { e.preventDefault(); joy.active = true; joy.id = e.pointerId; joyBase.setPointerCapture(e.pointerId); updJoy(e.clientX, e.clientY); });
+      joyBase.addEventListener('pointermove', (e) => { if (joy.active && e.pointerId === joy.id) updJoy(e.clientX, e.clientY); });
+      const rstJoy = () => { joy.active = false; joy.x = 0; joy.y = 0; joyKnob.style.left = '32px'; joyKnob.style.top = '32px'; };
+      joyBase.addEventListener('pointerup', rstJoy); joyBase.addEventListener('pointercancel', rstJoy);
+
+      document.getElementById('btn-run').addEventListener('pointerdown', () => { keys.shift = true; });
+      document.getElementById('btn-run').addEventListener('pointerup', () => { keys.shift = false; });
+      document.getElementById('btn-jump').addEventListener('pointerdown', () => { keys.jump = true; });
+      document.getElementById('btn-jump').addEventListener('pointerup', () => { keys.jump = false; });
+
+      let dragging = false, lx = 0, ly = 0;
+      canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+      canvas.addEventListener('pointermove', (e) => { if (!dragging) return; player.yaw -= (e.clientX - lx) * 0.0055; player.pitch = Math.max(-1.15, Math.min(1.15, player.pitch + (e.clientY - ly) * 0.005)); lx = e.clientX; ly = e.clientY; });
+      canvas.addEventListener('pointerup', () => { dragging = false; });
+
+      const camNames = ['Cam: 3rd', 'Cam: 1st', 'Cam: Drone'];
+      document.getElementById('btn-cam').addEventListener('click', (e) => {
+        player.camMode = (player.camMode + 1) % 3;
+        e.target.textContent = camNames[player.camMode];
+        heroObj.visible = player.camMode !== 1;
+      });
+
+      const lModes = [
+        { name: 'Golden Hour', bg: 0x95adc7, sun: 0xffd7a0, si: 2.05, hi: 1.05 },
+        { name: 'Daylight', bg: 0xb6d0ea, sun: 0xffffff, si: 1.9, hi: 1.15 },
+        { name: 'Evening Aarti', bg: 0x0b1020, sun: 0x6366f1, si: 0.45, hi: 0.38 }
+      ];
+      let lIdx = 0;
+      document.getElementById('btn-light').addEventListener('click', (e) => {
+        lIdx = (lIdx + 1) % lModes.length; const m = lModes[lIdx]; e.target.textContent = m.name;
+        scene.background.setHex(m.bg); scene.fog.color.setHex(m.bg);
+        sun.color.setHex(m.sun); sun.intensity = m.si; hemi.intensity = m.hi;
+        renderer.shadowMap.needsUpdate = true;
+      });
+
+      const perfLabels = ['Perf: Auto', 'Perf: Ultra', 'Perf: Boost'];
+      document.getElementById('btn-perf').addEventListener('click', (e) => {
+        perfMode = (perfMode + 1) % 3; e.target.textContent = perfLabels[perfMode];
+        currentDpr = perfMode === 1 ? Math.min(window.devicePixelRatio || 1, 1.5) : (perfMode === 2 ? 0.85 : Math.min(window.devicePixelRatio || 1, 1.25));
+        renderer.shadowMap.enabled = perfMode !== 2;
+        renderer.setPixelRatio(currentDpr); renderer.shadowMap.needsUpdate = true;
+      });
+
+      const spots = {
+        gate: { x: 29.0, z: 0, yaw: Math.PI / 2, pitch: 0.08, cam: 0 },
+        sabha: { x: 20.5, z: 0, yaw: Math.PI / 2, pitch: 0.06, cam: 0 },
+        porch: { x: 11.8, z: 0, yaw: Math.PI / 2, pitch: 0.04, cam: 0 },
+        lotus: { x: 1.4, z: 0, yaw: Math.PI / 2, pitch: -1.0, cam: 1 },
+        murtis: { x: -3.2, z: 0, yaw: Math.PI / 2, pitch: 0.04, cam: 1 },
+        aerial: { x: 8.0, z: 0, yaw: 0.72, pitch: 0.45, cam: 2 }
+      };
+      document.querySelectorAll('[data-tp]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const sp = spots[b.dataset.tp];
+          player.pos.set(sp.x, getFloorY(sp.x, sp.z), sp.z);
+          player.yaw = sp.yaw; player.pitch = sp.pitch; player.camMode = sp.cam;
+          document.getElementById('btn-cam').textContent = camNames[sp.cam];
+          heroObj.visible = sp.cam !== 1;
+        });
+      });
+
+      function resize() { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight, false); }
+      window.addEventListener('resize', resize); resize();
+
+      const clock = new THREE.Clock();
+      let frames = 0, lastFps = performance.now(), lowFps = 0;
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        for (let i = 0; i < mixers.length; i++) mixers[i].update(dt);
+
+        let mx = joy.x, mz = joy.y;
+        const mag = Math.hypot(mx, mz), moving = mag > 0.08;
+        if (moving) {
+          const spd = (keys.shift ? 6.5 : 3.2) * dt;
+          const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
+          const dx = (mx * cy + mz * sy) * spd, dz = (-mx * sy + mz * cy) * spd;
+          player.pos.x = Math.max(-18, Math.min(34, player.pos.x + dx));
+          player.pos.z = Math.max(-18, Math.min(18, player.pos.z + dz));
+          heroObj.rotation.y = Math.atan2(dx, dz);
+        }
+        if (heroAction) {
+          heroAction.paused = !moving;
+          heroAction.timeScale = keys.shift ? 1.8 : 1.15;
+        }
+
+        const fy = getFloorY(player.pos.x, player.pos.z);
+        if (keys.jump && player.onGround) { player.velY = 6.2; player.onGround = false; }
+        player.velY -= 19 * dt; player.pos.y += player.velY * dt;
+        if (player.pos.y <= fy) { player.pos.y = fy; player.velY = 0; player.onGround = true; }
+        heroObj.position.copy(player.pos);
+
+        for (let i = 0; i < npcs.length; i++) {
+          const n = npcs[i];
+          if (!n.path) continue;
+          const tg = n.path[n.wp];
+          const dx = tg[0] - n.root.position.x, dz = tg[1] - n.root.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 0.25) { n.wp = (n.wp + 1) % n.path.length; }
+          else {
+            const st = Math.min(d, n.speed * dt);
+            n.root.position.x += (dx / d) * st;
+            n.root.position.z += (dz / d) * st;
+            n.root.position.y = getFloorY(n.root.position.x, n.root.position.z);
+            n.root.rotation.y = Math.atan2(dx, dz);
+          }
+        }
+
+        const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
+        if (player.camMode === 0) {
+          camera.position.set(player.pos.x + sy * 3.8 * Math.cos(player.pitch), Math.max(fy + 0.5, player.pos.y + 1.9 + Math.sin(player.pitch) * 2.1), player.pos.z + cy * 3.8 * Math.cos(player.pitch));
+          camera.lookAt(player.pos.x, player.pos.y + 1.38, player.pos.z);
+        } else if (player.camMode === 1) {
+          camera.position.set(player.pos.x, player.pos.y + 1.62, player.pos.z);
+          camera.lookAt(player.pos.x - sy * Math.cos(player.pitch) * 10, player.pos.y + 1.62 - Math.sin(player.pitch) * 10, player.pos.z - cy * Math.cos(player.pitch) * 10);
+        } else {
+          camera.position.set(player.pos.x + sy * 36, player.pos.y + 24, player.pos.z + cy * 36);
+          camera.lookAt(6, 5, 0);
+        }
+
+        renderer.render(scene, camera);
+        frames++;
+        const now = performance.now();
+        if (now - lastFps >= 450) {
+          const fps = Math.round((frames * 1000) / (now - lastFps));
+          document.getElementById('stat-fps').textContent = fps;
+          document.getElementById('stat-calls').textContent = renderer.info.render.calls;
+          if (perfMode === 0 && fps < 42) {
+            lowFps++;
+            if (lowFps >= 3 && currentDpr > 0.85) { currentDpr = Math.max(0.85, currentDpr - 0.15); renderer.setPixelRatio(currentDpr); lowFps = 0; }
+          } else { lowFps = 0; }
+          frames = 0; lastFps = now;
+        }
+      }
+      animate();
+    })();
+  </script>
+</body>
+</html>'''
+          open("app/src/main/assets/index.html", "w", encoding="utf-8").write(html)
+          print("Wrote fetch()->parse() Three.js 0.147 index.html!")
+          PY
+
+          # Always write clean Gradle 8.7 + AGP 8.5.2 files with noCompress for .glb assets!
+          printf "pluginManagement {\n    repositories {\n        mavenCentral()\n        google()\n        gradlePluginPortal()\n    }\n}\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    repositories {\n        mavenCentral()\n        google()\n    }\n}\nrootProject.name = \"KalaramMandirMPFB2\"\ninclude ':app'\n" > settings.gradle
+          printf "plugins {\n    id 'com.android.application' version '8.5.2' apply false\n}\n" > build.gradle
+          printf "plugins {\n    id 'com.android.application'\n}\nandroid {\n    namespace 'com.panchavati.kalaram3d'\n    compileSdk 34\n    defaultConfig {\n        applicationId \"com.panchavati.kalaram3d\"\n        minSdk 24\n        targetSdk 34\n        versionCode 5\n        versionName \"5.0\"\n    }\n    androidResources {\n        noCompress += ['glb', 'gltf', 'bin']\n    }\n    buildTypes {\n        release { minifyEnabled false }\n    }\n    compileOptions {\n        sourceCompatibility JavaVersion.VERSION_17\n        targetCompatibility JavaVersion.VERSION_17\n    }\n}\ndependencies {\n    implementation 'androidx.appcompat:appcompat:1.6.1'\n    implementation 'androidx.webkit:webkit:1.10.0'\n}\n" > app/build.gradle
+
+          echo "root_dir=$ROOT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Ready project root: $ROOT_DIR"
+
+      - name: Install Linux graphics, fonts & Python libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq unzip libx11-6 libxi6 libxrender1 libxxf86vm1 libxfixes3 libgl1 libglu1-mesa libxkbcommon0 libsm6 libice6 xz-utils curl python3-pil python3-numpy fonts-noto-core fonts-lohit-deva
+
+      - name: Download & Extract Headless Blender 4.2 LTS
+        env:
+          BLENDER_VER: ${{ github.event.inputs.blender_version || '4.2.3' }}
+        run: |
+          MAJOR_MINOR=$(echo "$BLENDER_VER" | cut -d. -f1,2)
+          URL="https://download.blender.org/release/Blender${MAJOR_MINOR}/blender-${BLENDER_VER}-linux-x64.tar.xz"
+          echo "Downloading $URL"
+          mkdir -p /tmp/blender
+          curl -fSL "$URL" -o /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp/blender --strip-components=1
+          echo "BLENDER_BIN=/tmp/blender/blender" >> "$GITHUB_ENV"
+          /tmp/blender/blender --version
+
+      - name: Install Real MPFB2 (MakeHuman for Blender) + CC0 Human Asset Packs
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          "$BLENDER_BIN" --online-mode --command extension sync
+          "$BLENDER_BIN" --online-mode --command extension install --enable mpfb
+          mkdir -p /tmp/mpfb_pack
+          curl -fSL --retry 3 -o /tmp/mpfb_pack/makehuman_system_assets_cc0.zip \
+            http://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip
+          curl -fSL --retry 3 -o /tmp/mpfb_pack/faceunits01.zip \
+            https://files.makehumancommunity.org/functional/faceunits01.zip
+          "$BLENDER_BIN" -b -P blender/mpfb_loadpack.py -- /tmp/mpfb_pack/makehuman_system_assets_cc0.zip
+          "$BLENDER_BIN" -b -P blender/mpfb_loadpack.py -- /tmp/mpfb_pack/faceunits01.zip
+
+      - name: Generate High-Res PBR Textures
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          mkdir -p build_tex
+          python3 blender/00_generate_textures.py build_tex
+
+      - name: Run Blender bpy — Build Reference-Matched Shree Kalaram Mandir & Garbhagriha Murtis
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          "$BLENDER_BIN" -b --factory-startup -P blender/01_build_kalaram_temple.py -- build_tex app/src/main/assets/models/kalaram_temple.glb
+
+      - name: Run Blender bpy + MPFB2 — Build Real Anatomical Rigged Humans & Baked IK Walk Cycles
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          "$BLENDER_BIN" -b -P blender/02_build_mpfb_humans.py -- app/src/main/assets/models
+
+      - name: Bundle Offline Three.js 0.147 + GLTFLoader (Full Blender 4.2 glTF 2.0 Support)
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          curl -fSL https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js -o app/src/main/assets/js/three.min.js
+          curl -fSL https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/GLTFLoader.js -o app/src/main/assets/js/GLTFLoader.js
+          ls -lh app/src/main/assets/models/ app/src/main/assets/js/
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configure Pre-Installed Android SDK (API 34)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMAN=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMAN" --licenses >/dev/null 2>&1 || true
+          "$SDKMAN" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Compile Installable Android APK
+        working-directory: ${{ steps.locate.outputs.root_dir }}
+        run: |
+          gradle assembleDebug --no-daemon --refresh-dependencies --stacktrace || gradle assembleDebug --no-daemon --stacktrace
+          ls -lh app/build/outputs/apk/debug/
+
+      - name: Upload Installable APK & Real MPFB2 Blender GLB Models
+        uses: actions/upload-artifact@v4
+        with:
+          name: KalaramMandir-MPFB2-Blender3D-APK
+          path: |
+            **/app/build/outputs/apk/debug/app-debug.apk
+            **/app/src/main/assets/models/*.glb
